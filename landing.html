@@ -10,16 +10,22 @@
          defesa possível é aqui dentro do HTML. A lista cobre o que a
          página realmente usa HOJE + os serviços já preparados
          (GA4, Pixel, App Check) para não quebrarem ao ganhar chave.
+         Google Tag Manager (30/11/2026): endereços do guia oficial do
+         Google ("Use CSP with Tag Manager") para o GTM, o GA4 sem
+         recursos de anúncio e o modo Visualizar (tagmanager.google.com,
+         ssl/www.gstatic.com). Tag do Google Ads ou "Variável JavaScript
+         personalizada" vão precisar de mais endereços — o modo Visualizar
+         mostra no console o que a CSP bloqueou.
          frame-ancestors NÃO funciona em <meta> — o anti-iframe é o
          script logo abaixo.
          ========================================================== -->
     <meta http-equiv="Content-Security-Policy" content="
         default-src 'self';
-        script-src 'self' 'unsafe-inline' https://www.gstatic.com https://www.google.com https://www.googletagmanager.com https://connect.facebook.net;
-        style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com;
+        script-src 'self' 'unsafe-inline' https://www.gstatic.com https://www.google.com https://www.googletagmanager.com https://tagmanager.google.com https://connect.facebook.net;
+        style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com https://www.googletagmanager.com https://tagmanager.google.com;
         font-src 'self' data: https://fonts.gstatic.com https://cdnjs.cloudflare.com;
-        img-src 'self' data: https://www.facebook.com https://*.google-analytics.com;
-        connect-src 'self' https://*.firebaseio.com wss://*.firebaseio.com https://*.googleapis.com https://*.google-analytics.com https://*.analytics.google.com https://www.facebook.com;
+        img-src 'self' data: https://www.facebook.com https://*.google-analytics.com https://www.googletagmanager.com https://ssl.gstatic.com https://www.gstatic.com;
+        connect-src 'self' https://*.firebaseio.com wss://*.firebaseio.com https://*.googleapis.com https://*.google-analytics.com https://*.analytics.google.com https://analytics.google.com https://www.googletagmanager.com https://www.google.com https://www.facebook.com;
         frame-src https://www.google.com;
         form-action 'self';
         base-uri 'self';
@@ -34,6 +40,44 @@
             try { window.top.location.replace(window.location.href); }
             catch (e) { document.documentElement.style.display = 'none'; }
         }
+    </script>
+
+    <!-- Google Tag Manager (30/11/2026) — contêiner GTM-KFGMLDG7, conta "Madrid Casa Elevada".
+         Faz o mesmo que o trecho que o Google entrega na instalação (cria o dataLayer,
+         marca o início com gtag('js') e baixa o gtm.js), com um liga/desliga:
+         GTM_ID vazio = nada é baixado. Fica no <head>, o mais alto possível, como o
+         Google pede — assim conta também quem sai da página em poucos segundos.
+         O GTM sozinho não grava cookie; quem grava são as tags criadas DENTRO dele.
+         ⚠ Quem tem permissão "Publicar" no GTM coloca código nesta página sem passar
+         pelo GitHub: essa permissão fica só com os sócios. Tag nova que grave cookie
+         (Pixel, Ads...) precisa entrar na privacidade.html ANTES de publicar.
+         ⚠ O GA4 vai DENTRO do GTM: com GTM ligado, GA_ID (lá embaixo) fica vazio,
+         senão cada visita conta duas vezes — o validar.js reprova os dois ligados.
+         SÓ NA LANDING: o app (index.html) tem dados de clientes e o validar.js
+         reprova se o googletagmanager aparecer lá.
+         ⚠ AO CONFIGURAR O GA4: depois do envio do formulário, o botão "Falar agora no
+         WhatsApp" vira wa.me/...?text=Olá! Sou <NOME>... — e o GA4 manda o endereço de
+         todo link clicado (cliques de saída, ligado por padrão). No fluxo de dados do
+         GA4, em "Ocultação de dados", ocultar o parâmetro de URL "text"; e no GTM, gatilho
+         de clique no WhatsApp com "Click URL contém wa.me" sem enviar o Click URL. -->
+    <script>
+        const GTM_ID = 'GTM-KFGMLDG7';
+        (function () {
+            // Se o Google não carregar (rede, bloqueador), a página segue normal.
+            try {
+                if (!GTM_ID) return;
+                // Dentro do iframe de outro site a página já pula fora (script acima);
+                // não vale medir essa visita nem mandar o IP ao Google por ela.
+                if (window.top !== window.self) return;
+                window.dataLayer = window.dataLayer || [];
+                window.gtag = window.gtag || function () { window.dataLayer.push(arguments); };
+                window.gtag('js', new Date());
+                const s = document.createElement('script');
+                s.async = true;
+                s.src = 'https://www.googletagmanager.com/gtm.js?id=' + encodeURIComponent(GTM_ID);
+                document.head.appendChild(s);
+            } catch (e) { /* medição é acessório: nunca derruba a página */ }
+        })();
     </script>
 
     <!-- =========================================================================
@@ -2185,9 +2229,17 @@
                 if (wbtn) wbtn.href = buildWhatsURL(waMsg);
                 showFormMsg('success');
                 document.getElementById('leadForm').reset();
-                // Analytics ping (se o pixel estiver configurado mais tarde)
-                try { if (window.gtag) gtag('event', 'generate_lead', { method: 'landing_form' }); } catch(_) {}
-                try { if (window.fbq) fbq('track', 'Lead'); } catch(_) {}
+                // Medição do lead — só o fato "chegou um lead" e a tipologia escolhida.
+                // NUNCA nome, telefone, e-mail ou mensagem: isso não vai para Google nem Meta.
+                // GA4 direto (GA_ID): evento padrão generate_lead.
+                // GTM: evento 'lead_formulario' no dataLayer. No GTM, gatilho "Evento
+                // personalizado" = lead_formulario → tag de evento do GA4 "generate_lead".
+                // Um caminho por vez, para o mesmo lead não contar duas vezes.
+                try { if (GA_ID && window.gtag) gtag('event', 'generate_lead', { method: 'landing_form' }); } catch(_) {}
+                try { if (GTM_ID && window.dataLayer) window.dataLayer.push({ event: 'lead_formulario', lead_origem: 'landing_form', tipologia: interesse || '' }); } catch(_) {}
+                // Pixel: mesma regra. Se um dia o Pixel for posto DENTRO do GTM, quem manda o
+                // Lead é a tag do GTM (gatilho lead_formulario) — aqui só com o PIXEL_ID direto.
+                try { if (PIXEL_ID && window.fbq) fbq('track', 'Lead'); } catch(_) {}
             } catch (err) {
                 console.error(err);
                 showFormMsg('error', (err && err.message === 'tempo esgotado')
@@ -2253,6 +2305,8 @@
         // PRECISA declarar o serviço antes. O `validar.js` reprova a publicação
         // se o ID estiver preenchido e a privacidade.html não citar o serviço —
         // é proposital, para não subir rastreamento não declarado (LGPD).
+        // Com o Google Tag Manager ligado (GTM_ID, no <head>), o GA4 é configurado
+        // DENTRO do GTM e GA_ID fica vazio — os dois juntos contam cada visita 2x.
         const GA_ID = '';        // ex: 'G-XXXXXXXXXX'   — Google Analytics 4
         const PIXEL_ID = '';     // ex: '1234567890'     — Meta (Facebook) Pixel
 

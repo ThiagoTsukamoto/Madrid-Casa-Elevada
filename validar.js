@@ -339,6 +339,7 @@ if (acApp.achou && acLnd.achou) {
 const medicao = [
     { const: 'GA_ID', nome: 'Google Analytics', termos: ['Google Analytics', 'GA4'] },
     { const: 'PIXEL_ID', nome: 'Meta (Facebook) Pixel', termos: ['Facebook', 'Meta Pixel', 'Meta (Facebook)'] },
+    { const: 'GTM_ID', nome: 'Google Tag Manager', termos: ['Google Tag Manager'] },
 ];
 medicao.forEach(m => {
     const c = lerConst(lnd, m.const);
@@ -352,6 +353,71 @@ medicao.forEach(m => {
         `${m.const} está preenchido, mas privacidade.html não cita "${m.termos[0]}" — ` +
         'ligar rastreamento sem declarar é o tipo de coisa que a LGPD pune');
 });
+
+const MEDICAO_PERMITIDA = [
+    "window.dataLayer = window.dataLayer || [];",
+    "window.gtag = window.gtag || function () { window.dataLayer.push(arguments); };",
+    "window.gtag = function () { window.dataLayer.push(arguments); };",
+    "window.gtag('js', new Date());",
+    "window.gtag('config', GA_ID);",
+    "s.src = 'https://www.googletagmanager.com/gtag/js?id=' + encodeURIComponent(GA_ID);",
+    "if (GA_ID && window.gtag) gtag('event', 'generate_lead', { method: 'landing_form' });",
+    "if (GTM_ID && window.dataLayer) window.dataLayer.push({ event: 'lead_formulario', lead_origem: 'landing_form', tipologia: interesse || '' });",
+    "if (PIXEL_ID && window.fbq) fbq('track', 'Lead');",
+    "if (!window.fbq) {",
+    "window.fbq = n;",
+    "window._fbq = window._fbq || n;",
+    "window.fbq('init', PIXEL_ID);",
+    "window.fbq('track', 'PageView');",
+];
+
+// Google Tag Manager (30/11/2026). Cada erro abaixo é silencioso no ar: o site
+// abre normal e a medição simplesmente não acontece (ou conta em dobro).
+(function () {
+    const gtm = lerConst(lnd, 'GTM_ID');
+    if (!gtm.achou || !gtm.valor) return;
+    checar('GTM_ID tem o formato GTM-XXXXXXX', /^GTM-[A-Z0-9]{4,12}$/.test(gtm.valor),
+        `GTM_ID = "${gtm.valor}" — o Google devolve contêiner vazio para ID errado, sem erro nenhum`);
+    const ga = lerConst(lnd, 'GA_ID');
+    checar('GA4 direto (GA_ID) desligado com o GTM ligado', ga.achou && !ga.valor,
+        'com GTM ligado o GA4 é configurado DENTRO do GTM — os dois juntos contam cada visita duas vezes');
+    const head = lnd.slice(0, lnd.indexOf('</head>'));
+    checar('o carregador do GTM está no <head>',
+        /const\s+GTM_ID\s*=/.test(head) && head.includes("googletagmanager.com/gtm.js?id='"),
+        'o Google pede o GTM o mais alto possível no <head>; no fim da página ele perde quem sai rápido');
+    const csp = (lnd.match(/Content-Security-Policy"\s+content="([\s\S]*?)"/) || [])[1] || '';
+    const bloco = (n) => (csp.match(new RegExp('(?:^|[\\s;])' + n + '([^;]*)')) || [])[1] || '';
+    const falta = [];
+    [['script-src', 'https://www.googletagmanager.com'], ['script-src', 'https://tagmanager.google.com'],
+     ['img-src', 'https://www.googletagmanager.com'], ['connect-src', 'https://www.googletagmanager.com'],
+     ['connect-src', 'https://*.google-analytics.com'], ['img-src', 'https://*.google-analytics.com'],
+     ['style-src', 'https://tagmanager.google.com'], ['img-src', 'https://ssl.gstatic.com']]
+        .forEach(([d, u]) => { if (!bloco(d).split(/\s+/).includes(u)) falta.push(d + ' ' + u); });
+    checar('a CSP da landing libera o GTM, o GA4 e o modo Visualizar', falta.length === 0,
+        'faltando na CSP: ' + falta.join(', ') + ' — a CSP bloqueia calada e nada é medido');
+    // O evento de lead (trecho exato, conferido também na lista de medição abaixo).
+    checar('o evento lead_formulario existe na landing', lnd.includes(MEDICAO_PERMITIDA[7]),
+        'sem ele o GTM não fica sabendo dos leads do formulário');
+})();
+
+// MEDIÇÃO = LISTA EXATA (revisão adversarial de 30/11/2026). Todo código da landing
+// que fala com Google/Meta (dataLayer, gtag, fbq) tem que ser um destes trechos, letra
+// por letra. Qualquer outro uso reprova — inclusive os "honestos" copiados da
+// documentação, como fbq('init', id, {em, ph}) ou gtag('config', id, {user_id}), que
+// mandam e-mail/telefone do visitante. Mudou a medição? Confira que não sai dado
+// pessoal (nome, telefone, e-mail, mensagem, link do WhatsApp) e atualize a lista.
+// É trava contra ENGANO, não contra sabotagem: quem consegue pôr código disfarçado na
+// landing também consegue editar este arquivo — para isso existe a revisão.
+(function () {
+    let codigo = lnd.replace(/<!--[\s\S]*?-->/g, ' ')
+        .split('\n').map(l => /^\s*(\/\/|\*)/.test(l) ? '' : l.replace(/\s\/\/\s.*$/, '')).join('\n')
+        .replace(/\/\*\s[^*]*\*\//g, ' ');
+    MEDICAO_PERMITIDA.forEach(t => { codigo = codigo.split(t).join(' '); });
+    const sobra = codigo.split('\n').filter(l => /\b(dataLayer|gtag|_?fbq)\b/.test(l)).map(l => l.trim().slice(0, 100));
+    checar('medição: só o código conhecido fala com Google/Meta (nenhum dado pessoal)', sobra.length === 0,
+        'trecho de medição fora da lista: ' + sobra.join(' | ') +
+        ' — confira que não manda dado pessoal e acrescente em MEDICAO_PERMITIDA');
+})();
 
 // A grade da galeria usa fotos-mini/. Adicionar foto em galleryFiles sem rodar
 // `node gerar-miniaturas.js` deixa um quadrado quebrado no site publico — e o

@@ -419,6 +419,56 @@ const MEDICAO_PERMITIDA = [
         ' — confira que não manda dado pessoal e acrescente em MEDICAO_PERMITIDA');
 })();
 
+// V407 (30/11/2026, pedido da Ala7) — formulário #lead, UTMs ocultas, webhook da
+// agência e verificação de domínio da Meta. Todos falham calados no ar: o site abre
+// normal, mas o lead não chega à agência, chega sem origem ou o domínio "desverifica".
+(function () {
+    checar('o formulário de lead tem id="lead" e o código usa esse id',
+        /<form[^>]*\sid="lead"[\s>]/.test(lnd) && lnd.includes("getElementById('lead')") &&
+        !lnd.includes("getElementById('leadForm')"),
+        'a agência reconhece o formulário pelo id "lead"; trocar só um lado quebra o reset ou o rastreio deles');
+    const UTMS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'];
+    checar('os 5 campos ocultos de UTM estão no formulário',
+        UTMS.every(k => lnd.includes('<input type="hidden" name="' + k + '" id="' + k + '">')),
+        'sem eles o lead chega à agência sem dizer de qual anúncio veio');
+    const wh = lerConst(lnd, 'LEADS_WEBHOOK');
+    checar('o campo LEADS_WEBHOOK existe uma vez só na landing', wh.achou,
+        'sem uma declaração única eu não sei se o envio para a agência está ligado — não aprovo no escuro');
+    if (wh.achou && wh.valor) {
+        let origem = '';
+        try { const u = new URL(wh.valor); if (u.protocol === 'https:') origem = u.origin; } catch (e) {}
+        checar('o webhook de leads usa https', !!origem,
+            'LEADS_WEBHOOK = "' + wh.valor + '" — dado pessoal não pode sair sem criptografia');
+        const csp = (lnd.match(/Content-Security-Policy"\s+content="([\s\S]*?)"/) || [])[1] || '';
+        const connect = (csp.match(/(?:^|[\s;])connect-src([^;]*)/) || [])[1] || '';
+        checar('a CSP da landing libera o webhook (connect-src)', !!origem && connect.split(/\s+/).includes(origem),
+            'falta ' + (origem || 'o endereço') + ' no connect-src — a CSP bloqueia calada e nenhum lead chega à agência');
+        checar('a política de privacidade declara a agência que recebe os leads (Ala7)', !!priv && priv.includes('Ala7'),
+            'o lead (nome, telefone, e-mail) vai para a agência — a LGPD exige dizer isso na política');
+        checar('o formulário não promete mais "não compartilhamos com terceiros"',
+            !/compartilhamos com terceiros/i.test(lnd) && !!priv && !/Não vendemos nem compartilhamos seus dados com terceiros/i.test(priv),
+            'com o webhook ligado o dado vai para a agência — a promessa antiga virou falsa');
+        // A cópia sai SÓ quando o banco confirma a gravação (gravacao.then), uma vez,
+        // com os dados daquela gravação — e por nenhum outro caminho (revisão de 30/11:
+        // contar posição no texto deixava passar uma segunda chamada antes do banco).
+        const chamadas = (lnd.match(/enviarLeadWebhook\(/g) || []).length - (lnd.match(/function enviarLeadWebhook\(/g) || []).length;
+        checar('a cópia para a agência só sai quando o banco confirma a gravação (uma chamada, dentro do then)',
+            chamadas === 1 && lnd.includes('const gravacao = leadRef.set(payload);') &&
+            /gravacao\.then\(\(\) => \{[\s\S]{0,300}?enviarLeadWebhook\(leadRef\.key, dadosAgencia\);\s*\}\)\.catch\(\(\) => \{\}\);/.test(lnd) &&
+            /Promise\.race\(\[\s*gravacao,/.test(lnd) &&
+            (lnd.match(/fetch\(LEADS_WEBHOOK/g) || []).length === 1,
+            'se a agência recebe antes (ou sem) o banco, aparece lead lá que não existe na caixa de leads do app; ' +
+            'fora do then, a internet lenta grava o lead e a agência nunca recebe');
+        checar('recusa do banco só vira "sucesso" se a gravação anterior com a mesma chave foi confirmada',
+            lnd.includes('if (!(negado && jaGravado)) {') && lnd.includes('window.__leadsGravados[leadRef.key] = true;'),
+            'sem isso, App Check/regras recusando o lead aparecem como "enviado" para o visitante');
+    }
+    const fb = (t) => (t.match(/<meta name="facebook-domain-verification" content="([a-z0-9]+)">/) || [])[1] || '';
+    checar('verificação de domínio da Meta na raiz (index.html) e igual na landing',
+        !!fb(idx) && fb(idx) === fb(lnd),
+        'o robô da Meta lê a raiz do domínio — sem a etiqueta lá o domínio volta a "não verificado" no Gerenciador de Negócios');
+})();
+
 // A grade da galeria usa fotos-mini/. Adicionar foto em galleryFiles sem rodar
 // `node gerar-miniaturas.js` deixa um quadrado quebrado no site publico — e o
 // erro so aparece para quem visita, nunca para quem publicou.
@@ -733,7 +783,10 @@ checar('guarda de gestor usa o helper _exigeAdmin (corpo íntegro + 14 usos)',
 // Revisão V399: exigir a CONSTRUÇÃO do prazo (o literal do catch sobrevivia
 // à remoção do próprio race) + a chave reusada que impede lead duplicado.
 checar('formulário da landing tem prazo e chave reusada (sem lead duplicado)',
-    /Promise\.race\(\[\s*leadRef\.set\(payload\)/.test(lnd) &&
+    // V407: a gravação virou `const gravacao = leadRef.set(payload)` (a cópia para a
+    // agência espera a mesma promessa) — o race continua exigido, agora sobre ela.
+    (/Promise\.race\(\[\s*leadRef\.set\(payload\)/.test(lnd) ||
+     (lnd.includes('const gravacao = leadRef.set(payload);') && /Promise\.race\(\[\s*gravacao,/.test(lnd))) &&
     /window\.__leadRefPendente/.test(lnd) && /tempo esgotado/.test(lnd),
     'sem o race o botão morria em Enviando...; sem a chave reusada o reenvio duplicava o lead');
 // Revisão V399: a mera DECLARAÇÃO da flag satisfazia — exigir a GUARDA em uso,

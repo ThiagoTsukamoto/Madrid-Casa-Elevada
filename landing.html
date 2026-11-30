@@ -25,7 +25,7 @@
         style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com https://www.googletagmanager.com https://tagmanager.google.com;
         font-src 'self' data: https://fonts.gstatic.com https://cdnjs.cloudflare.com;
         img-src 'self' data: https://www.facebook.com https://*.google-analytics.com https://www.googletagmanager.com https://ssl.gstatic.com https://www.gstatic.com;
-        connect-src 'self' https://*.firebaseio.com wss://*.firebaseio.com https://*.googleapis.com https://*.google-analytics.com https://*.analytics.google.com https://analytics.google.com https://www.googletagmanager.com https://www.google.com https://www.facebook.com;
+        connect-src 'self' https://*.firebaseio.com wss://*.firebaseio.com https://*.googleapis.com https://*.google-analytics.com https://*.analytics.google.com https://analytics.google.com https://www.googletagmanager.com https://www.google.com https://www.facebook.com https://n8n.ala7.com.br;
         frame-src https://www.google.com;
         form-action 'self';
         base-uri 'self';
@@ -59,7 +59,14 @@
          WhatsApp" vira wa.me/...?text=Olá! Sou <NOME>... — e o GA4 manda o endereço de
          todo link clicado (cliques de saída, ligado por padrão). No fluxo de dados do
          GA4, em "Ocultação de dados", ocultar o parâmetro de URL "text"; e no GTM, gatilho
-         de clique no WhatsApp com "Click URL contém wa.me" sem enviar o Click URL. -->
+         de clique no WhatsApp com "Click URL contém wa.me" sem enviar o Click URL.
+         ⚠ LEAD NO GTM: usar o evento personalizado "lead_formulario" (só dispara com o
+         lead GRAVADO). O gatilho "Envio de formulário" no #lead não serve: com "Verificar
+         validação" ligado nunca dispara (o formulário cancela o envio padrão) e desligado
+         dispara em TODA tentativa, até com erro — conta lead em dobro/falso.
+         ⚠ META PIXEL NO GTM: desligar a "correspondência avançada automática" — ela lê
+         e-mail e telefone do formulário e manda (criptografado) para a Meta, o que a
+         privacidade.html não declara. -->
     <script>
         const GTM_ID = 'GTM-KFGMLDG7';
         (function () {
@@ -101,6 +108,9 @@
     <!-- V386 (auditoria SEO): o canonical apontava pra raiz, que faz 301 pro app
          com noindex — a única página indexável mandava o Google descartá-la. -->
     <link rel="canonical" href="https://www.madridcasaelevada.com/landing.html">
+    <!-- V407: verificação do domínio na Meta (pedido da Ala7, 30/11/2026). A que vale é a
+         do index.html (raiz do domínio); esta é a cópia na página pública. -->
+    <meta name="facebook-domain-verification" content="5qk063cx4hge56i1kh6jogh24j8npl">
 
     <meta property="og:type" content="website">
     <meta property="og:locale" content="pt_BR">
@@ -1606,7 +1616,15 @@
                         <li><i class="fas fa-check-circle"></i> Dados sigilosos — LGPD</li>
                     </ul>
                 </div>
-                <form class="lead-form" id="leadForm" onsubmit="return submitLead(event)">
+                <!-- V407 (pedido da Ala7): id "lead" — é por ele que as ferramentas da agência
+                     reconhecem o formulário. Os campos ocultos levam as UTMs do anúncio (preenchidos
+                     por preencherUTMs) e seguem para o webhook junto com o lead. -->
+                <form class="lead-form" id="lead" onsubmit="return submitLead(event)">
+                    <input type="hidden" name="utm_source" id="utm_source">
+                    <input type="hidden" name="utm_medium" id="utm_medium">
+                    <input type="hidden" name="utm_campaign" id="utm_campaign">
+                    <input type="hidden" name="utm_term" id="utm_term">
+                    <input type="hidden" name="utm_content" id="utm_content">
                     <h3>Receber proposta</h3>
                     <p class="lead-sub">Compartilhe seus dados — sem spam, prometemos.</p>
 
@@ -1656,7 +1674,7 @@
                     <!-- V395 (auditoria): a página citava uma política que não existia
                          em lugar nenhum — com a LGPD, é promessa sem lastro. Agora o
                          texto aponta para privacidade.html. -->
-                    <p class="lead-consent">Ao enviar, você concorda com a nossa <a href="privacidade.html" target="_blank" rel="noopener">política de privacidade</a> e com o uso dos seus dados para contato comercial. <strong>Não compartilhamos com terceiros.</strong></p>
+                    <p class="lead-consent">Ao enviar, você concorda com a nossa <a href="privacidade.html" target="_blank" rel="noopener">política de privacidade</a> e com o uso dos seus dados para contato comercial pela equipe do Madrid e pela agência que cuida do nosso atendimento. <strong>Não vendemos seus dados.</strong></p>
                 </form>
             </div>
         </div>
@@ -1767,6 +1785,54 @@
                 return sessionStorage.getItem('madrid_utm') || '';
             } catch (e) { return ''; }
         })();
+
+        // V407 (pedido da Ala7): as 5 UTMs do link do anúncio vão para os campos OCULTOS
+        // do formulário #lead e seguem para o webhook. Ficam guardadas na sessão (a pessoa
+        // navega, o parâmetro some da barra, mas a origem acompanha o lead). Aceita letras
+        // com acento (nome de anúncio da Meta), números e . _ - | + espaço, até 100
+        // caracteres. NÃO substitui o UTM_ORIGEM acima: o banco só aceita aquele campo.
+        const UTM_CAMPOS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'];
+        function preencherUTMs() {
+            // \p{L} em RegExp montada em tempo de execução: navegador antigo que não
+            // entende cai no try, usa só ASCII e a página segue (literal quebraria o script).
+            let re; try { re = new RegExp('[^\\p{L}\\p{N} ._|+-]', 'gu'); } catch (e) { re = /[^\w ._|+-]/g; }
+            // Sem = + - @ no começo: planilha/CRM da agência leria como fórmula.
+            const limpo = (v) => String(v || '').replace(re, '').trim().replace(/^[=+\-@\s]+/, '').slice(0, 100);
+            let utms = {};
+            try {
+                const p = new URLSearchParams(location.search);
+                UTM_CAMPOS.forEach(k => { const v = limpo(p.get(k)); if (v) utms[k] = v; });
+            } catch (e) {}
+            try {
+                if (Object.keys(utms).length) sessionStorage.setItem('madrid_utms', JSON.stringify(utms));
+                else utms = JSON.parse(sessionStorage.getItem('madrid_utms') || '{}') || {};
+            } catch (e) {}
+            UTM_CAMPOS.forEach(k => { const el = document.getElementById(k); if (el) el.value = limpo(utms[k]); });
+        }
+        preencherUTMs();
+
+        // V407 (pedido da Ala7): cópia do lead para a automação da agência (n8n).
+        // Sai DEPOIS de gravar no banco do Madrid — todo lead que a agência recebe existe
+        // aqui também (lead_id = chave no banco, para cruzar com a caixa de leads e não
+        // duplicar). Formato x-www-form-urlencoded + no-cors: envio "simples", sem a
+        // pré-checagem de CORS; o n8n recebe os campos em body.*. A resposta não é lida:
+        // se a agência estiver fora do ar, o lead já está no banco e no app. keepalive:
+        // o envio termina mesmo se a pessoa sair logo em seguida (ex.: tocar no WhatsApp).
+        // ⚠ LGPD: isto MANDA DADO PESSOAL para fora (a agência). A privacidade.html e o
+        // texto do formulário dizem isso — o validar.js reprova se o webhook estiver
+        // preenchido e a política não citar a Ala7. Vazio = desligado.
+        const LEADS_WEBHOOK = 'https://n8n.ala7.com.br/webhook/madrid-landing-leads';
+        function enviarLeadWebhook(chave, dados) {
+            if (!LEADS_WEBHOOK || !chave) return;
+            // Uma vez por lead: a gravação atrasada e um reenvio nunca mandam em dobro.
+            window.__leadsEnviadosAgencia = window.__leadsEnviadosAgencia || {};
+            if (window.__leadsEnviadosAgencia[chave]) return;
+            window.__leadsEnviadosAgencia[chave] = true;
+            try {
+                fetch(LEADS_WEBHOOK, { method: 'POST', mode: 'no-cors', keepalive: true, credentials: 'omit', body: new URLSearchParams(dados) })
+                    .catch(() => {});
+            } catch (e) { /* a cópia para a agência nunca derruba o envio do lead */ }
+        }
 
         // V397: o número por extenso no rodapé nasce da MESMA constante dos botões
         // — trocar o número em um lugar troca na tela também.
@@ -2208,16 +2274,45 @@
                 // então tentar de novo não duplica o lead.
                 if (!window.__leadRefPendente) window.__leadRefPendente = db.ref('madrid_data/leads_inbox').push();
                 const leadRef = window.__leadRefPendente;
+                // V407: cópia para a agência (Ala7), montada com os MESMOS dados desta
+                // gravação e enviada só quando o banco CONFIRMA esta gravação — inclusive se
+                // a confirmação chegar depois do prazo de 8s (internet lenta), sem a pessoa
+                // precisar reenviar. Gravação recusada não manda nada. Uma vez por chave.
+                const utmCampo = (k) => { const el = document.getElementById(k); return el ? el.value : ''; };
+                const dadosAgencia = {
+                    lead_id: leadRef.key || '',
+                    nome, telefone, email, interesse, mensagem,
+                    origem: 'landing',
+                    pagina: location.origin + location.pathname,
+                    data_hora: new Date().toISOString(),
+                    utm_source: utmCampo('utm_source'), utm_medium: utmCampo('utm_medium'),
+                    utm_campaign: utmCampo('utm_campaign'), utm_term: utmCampo('utm_term'),
+                    utm_content: utmCampo('utm_content')
+                };
+                const gravacao = leadRef.set(payload);
+                gravacao.then(() => {
+                    window.__leadsGravados = window.__leadsGravados || {};
+                    window.__leadsGravados[leadRef.key] = true;
+                    enviarLeadWebhook(leadRef.key, dadosAgencia);
+                }).catch(() => {});
                 try {
                     await Promise.race([
-                        leadRef.set(payload),
+                        gravacao,
                         new Promise((_, rej) => setTimeout(() => rej(new Error('tempo esgotado')), 8000))
                     ]);
                 } catch (e) {
                     // Se o envio ANTERIOR (mesma chave) já chegou, as regras do
                     // banco recusam regravar — para o visitante isso é sucesso.
-                    const jaGravou = String((e && (e.code || e.message)) || '').toUpperCase().indexOf('PERMISSION_DENIED') >= 0;
-                    if (!jaGravou) throw e;
+                    // V407 (revisão): SÓ se uma gravação anterior com esta chave foi
+                    // CONFIRMADA (__leadsGravados). Qualquer outra recusa é de verdade
+                    // (regras/App Check): mostra erro e descarta a chave, para o próximo
+                    // clique não "virar sucesso" sem nada gravado no banco.
+                    const negado = String((e && (e.code || e.message)) || '').toUpperCase().indexOf('PERMISSION_DENIED') >= 0;
+                    const jaGravado = !!(window.__leadsGravados && window.__leadsGravados[leadRef.key]);
+                    if (!(negado && jaGravado)) {
+                        if (negado) window.__leadRefPendente = null;
+                        throw e;
+                    }
                 }
                 window.__leadRefPendente = null;
                 // Lead quente não espera "1 dia útil": o botão de WhatsApp já sai
@@ -2228,7 +2323,8 @@
                 const wbtn = document.getElementById('formWhatsBtn');
                 if (wbtn) wbtn.href = buildWhatsURL(waMsg);
                 showFormMsg('success');
-                document.getElementById('leadForm').reset();
+                document.getElementById('lead').reset();
+                preencherUTMs(); // o reset não pode apagar a origem do próximo envio
                 // Medição do lead — só o fato "chegou um lead" e a tipologia escolhida.
                 // NUNCA nome, telefone, e-mail ou mensagem: isso não vai para Google nem Meta.
                 // GA4 direto (GA_ID): evento padrão generate_lead.
